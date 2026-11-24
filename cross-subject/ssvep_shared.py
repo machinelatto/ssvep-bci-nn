@@ -265,6 +265,137 @@ def build_tensors_with_cca(
     return tensor_treinamento, tensor_teste, labels_train, labels_test, len(indices)
 
 
+def build_tensors_combined(
+    train_data,
+    test_data,
+    occipital_electrodes,
+    frequencias,
+    fases,
+    indices,
+    num_harmonica,
+    inform_fase,
+    tamanho_da_janela,
+    mean_center=True,
+    apply_subband_filter=True,
+    subban_no=3,
+    sampling_rate=250,
+    cca_reg=1e-6,
+):
+    """Build one-channel tensors using the mean of frequency-specific CCA filters."""
+    num_trials_train = train_data.shape[-1]
+    num_trials_test = test_data.shape[-1]
+
+    x_train_cca = np.zeros(
+        (
+            len(occipital_electrodes),
+            tamanho_da_janela * num_trials_train,
+            len(indices),
+        )
+    )
+    x_train_windows = np.zeros(
+        (
+            num_trials_train * len(indices),
+            len(occipital_electrodes),
+            tamanho_da_janela,
+        ),
+        dtype=np.float32,
+    )
+    x_test_windows = np.zeros(
+        (
+            num_trials_test * len(indices),
+            len(occipital_electrodes),
+            tamanho_da_janela,
+        ),
+        dtype=np.float32,
+    )
+    labels_train = []
+    labels_test = []
+
+    for k, frequency_index in enumerate(indices):
+        eeg_matrix_train_windows = train_data[
+            occipital_electrodes,
+            :tamanho_da_janela,
+            frequency_index,
+            :,
+        ]
+        eeg_matrix_test_windows = test_data[
+            occipital_electrodes,
+            :tamanho_da_janela,
+            frequency_index,
+            :,
+        ]
+
+        x_train_cca[:, :, k] = eeg_matrix_train_windows.transpose(
+            0, 2, 1
+        ).reshape(len(occipital_electrodes), -1)
+        x_train_windows[
+            k * num_trials_train : (k + 1) * num_trials_train
+        ] = eeg_matrix_train_windows.transpose(2, 0, 1)
+        x_test_windows[
+            k * num_trials_test : (k + 1) * num_trials_test
+        ] = eeg_matrix_test_windows.transpose(2, 0, 1)
+
+        labels_train.extend(
+            [frequencias[frequency_index]] * num_trials_train
+        )
+        labels_test.extend(
+            [frequencias[frequency_index]] * num_trials_test
+        )
+
+    combinadores_x = []
+    for k, frequency_index in enumerate(indices):
+        y_ref = reference_matrix(
+            num_harmonica,
+            inform_fase,
+            num_trials_train,
+            frequencias[frequency_index],
+            fases,
+            tamanho_da_janela,
+        )
+        wx, _, _ = CCA(x_train_cca[:, :, k], y_ref, reg=cca_reg)
+        combinadores_x.append(wx)
+
+    combined_filter = np.mean(
+        np.column_stack(combinadores_x),
+        axis=1,
+    )
+
+    def project_windows(windows):
+        projected = np.zeros(
+            (windows.shape[0], 1, tamanho_da_janela),
+            dtype=np.float32,
+        )
+        for sample_index, window in enumerate(windows):
+            if mean_center:
+                window = window - np.mean(
+                    window,
+                    axis=1,
+                    keepdims=True,
+                )
+            projected[sample_index, 0] = np.dot(
+                combined_filter,
+                window,
+            )
+        return projected
+
+    tensor_treinamento = project_windows(x_train_windows)
+    tensor_teste = project_windows(x_test_windows)
+
+    if apply_subband_filter:
+        tensor_treinamento = filter_signals_subbands(
+            tensor_treinamento,
+            subban_no=subban_no,
+            sampling_rate=sampling_rate,
+        )
+        tensor_teste = filter_signals_subbands(
+            tensor_teste,
+            subban_no=subban_no,
+            sampling_rate=sampling_rate,
+        )
+
+    return tensor_treinamento, tensor_teste, labels_train, labels_test, 1
+
+
 def build_tensors_with_cca_joint(
     train_data,
     test_data,
@@ -633,6 +764,7 @@ def build_tensors_with_fbcca_joint(
 __all__ = [
     "bandpass_filter",
     "build_tensors_no_cca",
+    "build_tensors_combined",
     "build_tensors_with_cca",
     "build_tensors_with_cca_joint",
     "build_tensors_with_fbcca",

@@ -9,6 +9,7 @@ from tqdm import tqdm
 from ssvep_shared import (
     bandpass_filter,
     build_tensors_no_cca,
+    build_tensors_combined,
     build_tensors_with_cca,
     build_tensors_with_cca_joint,
     build_tensors_with_fbcca,
@@ -107,6 +108,7 @@ def build_tensors_ttcca(*args, **kwargs):
 __all__ = [
     "bandpass_filter",
     "build_tensors_no_cca",
+    "build_tensors_combined",
     "build_tensors_ttcca",
     "build_tensors_with_cca",
     "build_tensors_with_cca_joint",
